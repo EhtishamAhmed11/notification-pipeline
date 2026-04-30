@@ -4,7 +4,7 @@ import { v4 as uuidv4 } from "uuid";
 import db from "../../db.js";
 import { publishEvent } from "../kafka/producer.js";
 const router = express.Router();
-
+import jwt from "jsonwebtoken";
 router.post("/register", async (req, res) => {
   try {
     const { name, email, password } = req.body;
@@ -55,30 +55,62 @@ router.post("/register", async (req, res) => {
     return res.status(500).json({ error: "Internal server error" });
   }
 });
+router.post("/login", async (req, res) => {
+  try {
+    const { email, password } = req.body;
 
+    if (!email || !password) {
+      return res
+        .status(400)
+        .json({ message: "Email and password are required" });
+    }
+    const user = await db("users").where({ email }).first();
+    if (!user) {
+      return res.status(400).json({ message: "Invalid email or password" });
+    }
+    const passwordMatch = await bcrypt.compare(password, user.password);
+    if (!passwordMatch) {
+      return res.status(400).json({ message: "Invalid email or password" });
+    }
+    const token = jwt.sign(
+      { userId: user.user_id, email: user.email },
+      process.env.JWT_SECRET,
+      { expiresIn: "7d" },
+    );
+    return res.status(200).json({
+      message: "Login successful",
+      token,
+    });
+  } catch (error) {
+    console.log(`Error in login user: ${error.message}`);
+    return res.status(500).json({ message: "Internal Server Error" });
+  }
+});
 router.patch("/:userId", async (req, res) => {
   try {
-    const { userId } = req.params
+    const { userId } = req.params;
     if (!userId) {
-      return res.status(400).json({ error: "User ID is required" })
+      return res.status(400).json({ error: "User ID is required" });
     }
 
-    const user = await db("users").where({ user_id: userId }).first()
+    const user = await db("users").where({ user_id: userId }).first();
     if (!user) {
-      return res.status(404).json({ error: "User not found" })
+      return res.status(404).json({ error: "User not found" });
     }
 
-    const { name, email } = req.body
+    const { name, email } = req.body;
     if (!name && !email) {
-      return res.status(400).json({ error: "At least one field (name or email) is required" })
+      return res
+        .status(400)
+        .json({ error: "At least one field (name or email) is required" });
     }
 
-    const updatedFields = {}
-    if (name) updatedFields.name = name
-    if (email) updatedFields.email = email
-    updatedFields.updated_at = new Date()
+    const updatedFields = {};
+    if (name) updatedFields.name = name;
+    if (email) updatedFields.email = email;
+    updatedFields.updated_at = new Date();
 
-    await db("users").where({ user_id: userId }).update(updatedFields)
+    await db("users").where({ user_id: userId }).update(updatedFields);
 
     const event = {
       eventId: uuidv4(),
@@ -90,17 +122,18 @@ router.patch("/:userId", async (req, res) => {
         userId: userId,
         updatedField: Object.keys(updatedFields)[0],
         newValue: Object.values(updatedFields)[0],
-        updatedAt: updatedFields.updated_at
-      }
-    }
+        updatedAt: updatedFields.updated_at,
+      },
+    };
 
-    await publishEvent("user-events", event)
+    await publishEvent("user-events", event);
 
-    return res.status(200).json({ message: "User updated successfully" , updatedFields})
-
+    return res
+      .status(200)
+      .json({ message: "User updated successfully", updatedFields });
   } catch (error) {
-    console.log(`Error in update user: ${error.message}`)
-    return res.status(500).json({ message: "Internal Server Error" })
+    console.log(`Error in update user: ${error.message}`);
+    return res.status(500).json({ message: "Internal Server Error" });
   }
-})
+});
 export default router;
