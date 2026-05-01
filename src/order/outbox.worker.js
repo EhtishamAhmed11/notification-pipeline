@@ -1,5 +1,6 @@
 import { Kafka } from "kafkajs";
 import db from "../../db.js";
+import { kafkaEventsPublished, outboxQueueDepth } from "../metrics.js";
 
 const kafka = new Kafka({
   clientId: "outbox-worker",
@@ -16,18 +17,25 @@ async function connectProducer() {
   }
 }
 async function processOutbox() {
+  const totalPending = await db("outbox")
+    .where({ published: false })
+    .count("id as count")
+    .first();
+  outboxQueueDepth.set(Number(totalPending.count));
+
   const pendingEvents = await db("outbox")
     .where({ published: false })
     .orderBy("created_at", "asc")
     .limit(10);
 
   if (pendingEvents.length === 0) return;
+
   console.log(
     `Outbox worker: found ${pendingEvents.length} unpublished events`,
   );
+
   for (const row of pendingEvents) {
     try {
-      console.log("topic:", row.topic);
       await producer.send({
         topic: row.topic,
         messages: [{ value: JSON.stringify(row.payload) }],
@@ -36,6 +44,10 @@ async function processOutbox() {
       console.log(
         `Outbox worker: published and marked done - ${row.event_type}`,
       );
+      kafkaEventsPublished.inc({
+        topic: row.topic,
+        event_type: row.event_type,
+      });
     } catch (error) {
       console.error(
         `Outbox worker: failed to publish ${row.event_type} — ${error.message}`,
@@ -43,7 +55,6 @@ async function processOutbox() {
     }
   }
 }
-
 export async function startOutboxWorker() {
   await connectProducer();
   console.log(`Outbox worker started - polling after every 5 second`);
