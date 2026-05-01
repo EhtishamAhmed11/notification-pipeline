@@ -1,5 +1,6 @@
 import { WebSocketServer } from "ws";
 import { Kafka } from "kafkajs";
+import { wsConnectionCount } from "../metrics.js";
 
 const connections = new Map(); // userId → ws
 
@@ -26,6 +27,7 @@ export function startNotificationService(server) {
         if (message.userId) {
           connections.set(message.userId, ws);
           console.log(`User registered: ${message.userId}`);
+          wsConnectionCount.inc();
           ws.send(
             JSON.stringify({
               type: "connected",
@@ -43,6 +45,7 @@ export function startNotificationService(server) {
         if (socket === ws) {
           connections.delete(userId);
           console.log(`User disconnected: ${userId}`);
+          wsConnectionCount.dec(); 
           break;
         }
       }

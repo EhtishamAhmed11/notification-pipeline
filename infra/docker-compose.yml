@@ -1,116 +1,61 @@
 version: "3.8"
 
-# ─────────────────────────────────────────────
-# SERVICES
-# Each "service" is one container Docker will run.
-# ─────────────────────────────────────────────
 services:
 
-  # ───────────────────────────────────────────
-  # ZOOKEEPER
-  # Kafka cannot start without Zookeeper. It uses
-  # Zookeeper to coordinate brokers, track partitions,
-  # and elect leaders. We start this first.
-  # ───────────────────────────────────────────
   zookeeper:
     image: confluentinc/cp-zookeeper:7.5.0
-    # We use Confluent's image because it's production-grade
-    # and pairs perfectly with the Confluent Kafka image below.
     container_name: zookeeper
     ports:
       - "2181:2181"
-      # 2181 is Zookeeper's standard port.
-      # Format is HOST_PORT:CONTAINER_PORT.
-      # Your machine's port 2181 maps to the container's port 2181.
     environment:
       ZOOKEEPER_CLIENT_PORT: 2181
-      # Tells Zookeeper which port to listen on inside the container.
       ZOOKEEPER_TICK_TIME: 2000
-      # Heartbeat interval in milliseconds. 2000ms = 2 seconds.
-      # Zookeeper uses this to detect failed nodes.
 
-  # ───────────────────────────────────────────
-  # KAFKA
-  # Your event backbone. Every service in the system
-  # publishes events here and consumes from here.
-  # Topics: user.registered, user.updated,
-  #         order.created, order.paid,
-  #         order.shipped, order.delivered
-  # ───────────────────────────────────────────
   kafka:
     image: confluentinc/cp-kafka:7.5.0
     container_name: kafka
     depends_on:
       - zookeeper
-      # This is critical. Docker will not start Kafka
-      # until Zookeeper's container is running.
-      # Kafka will crash immediately without Zookeeper.
     ports:
       - "9092:9092"
-      # 9092 is the standard Kafka port.
-      # Your Node.js services will connect to localhost:9092.
     environment:
       KAFKA_BROKER_ID: 1
-      # A unique ID for this Kafka broker. Since we only have
-      # one broker (fine for development), this is always 1.
-
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      # Tells Kafka where to find Zookeeper.
-      # "zookeeper" here refers to the service name above —
-      # Docker's internal DNS resolves service names automatically.
-      # So "zookeeper:2181" means "the zookeeper container on port 2181".
-
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
-      # This is the address Kafka tells clients to connect to.
-      # Since your Node.js app runs on your host machine (not inside Docker),
-      # it needs to reach Kafka via localhost:9092.
-
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-      # Kafka normally replicates data across multiple brokers for fault tolerance.
-      # In dev, we only have 1 broker, so replication factor must be 1.
-      # In production you would set this to 3.
-
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
-      # When your Node.js service publishes to a topic that doesn't exist yet,
-      # Kafka will create it automatically instead of throwing an error.
-      # Useful during development so you don't have to pre-create every topic.
 
-  # ───────────────────────────────────────────
-  # POSTGRES
-  # Persistent storage for the entire system:
-  # - Users table (User Service)
-  # - Orders table (Order Service)
-  # - Audit log table (every event ever emitted)
-  # - Outbox table (Order Service reliability pattern)
-  # ───────────────────────────────────────────
   postgres:
     image: postgres:16
-    # postgres:16 = latest stable major version.
     container_name: postgres
     ports:
       - "5432:5432"
-      # 5432 is Postgres's standard port.
     environment:
       POSTGRES_USER: admin
-      # The superuser account Docker will create on first run.
       POSTGRES_PASSWORD: password
-      # Password for the above user.
-      # In production, use Docker secrets or environment files — never plaintext.
       POSTGRES_DB: app_db
-      # The default database to create. Your services will connect to this.
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      # This is the most important Postgres setting.
-      # By default, container data is lost when the container stops.
-      # This "volume" maps a persistent storage location on your machine
-      # to the folder inside the container where Postgres stores its data.
-      # Result: your database survives container restarts.
 
-# ─────────────────────────────────────────────
-# VOLUMES
-# Named volumes are managed by Docker.
-# Docker decides where on your machine to store the data —
-# you just give it a name and reference it above.
-# ─────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    ports:
+      - "3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    depends_on:
+      - prometheus
+
 volumes:
   postgres_data:
